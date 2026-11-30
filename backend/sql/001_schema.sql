@@ -1,50 +1,50 @@
--- Ejecutar en SQL Server Management Studio (SQL Server 2016 o posterior).
-IF DB_ID(N'CajaChicaACHE') IS NULL CREATE DATABASE CajaChicaACHE;
-GO
-USE CajaChicaACHE;
-GO
-CREATE TABLE dbo.Cajas (
- Id uniqueidentifier NOT NULL DEFAULT NEWID() PRIMARY KEY,
- Numero int NOT NULL UNIQUE CHECK (Numero > 0),
- Responsable nvarchar(150) NOT NULL,
- SaldoInicial decimal(18,2) NOT NULL CHECK (SaldoInicial >= 0 AND SaldoInicial <= 400),
- Estado varchar(10) NOT NULL DEFAULT 'abierta' CHECK (Estado IN ('abierta','cerrada')),
- FechaCreacion date NOT NULL DEFAULT CONVERT(date,GETDATE()),
- ProximoRecibo int NOT NULL DEFAULT 1 CHECK (ProximoRecibo > 0),
- CajaAnteriorId uniqueidentifier NULL REFERENCES dbo.Cajas(Id)
+-- Ejecutar en Supabase → SQL Editor → New query → Run
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+
+CREATE TABLE public.boxes (
+  id          uuid         NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
+  number      integer      NOT NULL UNIQUE CHECK (number > 0),
+  responsible varchar(150) NOT NULL,
+  opening     integer      NOT NULL DEFAULT 0 CHECK (opening >= 0),
+  status      varchar(10)  NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed')),
+  created     date         NOT NULL DEFAULT CURRENT_DATE
 );
-CREATE TABLE dbo.Movimientos (
- Id uniqueidentifier NOT NULL DEFAULT NEWID() PRIMARY KEY,
- CajaId uniqueidentifier NOT NULL REFERENCES dbo.Cajas(Id),
- Fecha date NOT NULL,
- Concepto nvarchar(1000) NOT NULL,
- Proyecto nvarchar(100) NOT NULL DEFAULT '',
- Importe decimal(18,2) NOT NULL CHECK (Importe > 0 AND Importe <= 400),
- Tipo varchar(10) NOT NULL CHECK (Tipo = 'egreso'),
- Documento varchar(10) NOT NULL CHECK (Documento IN ('factura','boleta','recibo','ninguno')),
- Referencia nvarchar(100) NOT NULL DEFAULT '',
- MedioPago nvarchar(20) NOT NULL CHECK (MedioPago IN ('Efectivo','Transferencia','Yape','Plin')),
- Lugar nvarchar(100) NOT NULL DEFAULT 'Lima',
- RecibiDe nvarchar(150) NOT NULL DEFAULT 'IESCO S.A.C',
- NumeroRecibo int NULL,
- CreadoEn datetime2 NOT NULL DEFAULT SYSUTCDATETIME(),
- CONSTRAINT CK_Recibo CHECK ((Documento='recibo' AND Tipo='egreso' AND NumeroRecibo IS NOT NULL AND NumeroRecibo>0) OR (Documento<>'recibo' AND NumeroRecibo IS NULL))
+
+CREATE TABLE public.people (
+  id   uuid         NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
+  name varchar(150) NOT NULL UNIQUE
 );
-CREATE UNIQUE INDEX UX_ReciboPorCaja ON dbo.Movimientos(CajaId,NumeroRecibo) WHERE NumeroRecibo IS NOT NULL;
-CREATE INDEX IX_Movimientos_Caja ON dbo.Movimientos(CajaId,CreadoEn);
-CREATE TABLE dbo.Evidencias (
- Id uniqueidentifier NOT NULL DEFAULT NEWID() PRIMARY KEY,
- MovimientoId uniqueidentifier NOT NULL REFERENCES dbo.Movimientos(Id),
- NombreOriginal nvarchar(255) NOT NULL,
- Archivo nvarchar(255) NOT NULL UNIQUE,
- TipoMime varchar(100) NOT NULL,
- CreadoEn datetime2 NOT NULL DEFAULT SYSUTCDATETIME()
+
+CREATE TABLE public.movements (
+  id          uuid         NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
+  box_id      uuid         NOT NULL REFERENCES public.boxes(id),
+  date        date         NOT NULL,
+  concept     varchar(1000) NOT NULL,
+  project     varchar(100) NOT NULL DEFAULT '',
+  amount      integer      NOT NULL CHECK (amount > 0),
+  direction   varchar(10)  NOT NULL CHECK (direction IN ('income','expense')),
+  document    varchar(15)  NOT NULL CHECK (document IN ('factura','boleta','honorarios','recibo','ninguno')),
+  reference   varchar(100) NOT NULL DEFAULT '',
+  payment     varchar(20)  NOT NULL CHECK (payment IN ('Efectivo','Transferencia','Yape','Plin')),
+  place       varchar(100) NOT NULL DEFAULT 'Lima',
+  beneficiary varchar(150) NOT NULL DEFAULT 'IESCO S.A.C',
+  spent_by    varchar(150) NOT NULL DEFAULT '',
+  receipt     integer      NULL,
+  created_at  timestamptz  NOT NULL DEFAULT NOW(),
+  CONSTRAINT ck_receipt CHECK (
+    (document = 'recibo' AND direction = 'expense' AND receipt IS NOT NULL AND receipt > 0)
+    OR (document <> 'recibo' AND receipt IS NULL)
+  )
 );
-GO
--- Para asignar correlativos en el futuro repositorio SQL:
--- Abrir transacción y bloquear la caja con SELECT ... WITH (UPDLOCK,HOLDLOCK).
--- Verificar estado y saldo, tomar ProximoRecibo, incrementarlo e insertar
--- el movimiento dentro de la misma transacción. No usar MAX()+1 en producción.
--- Además, validar en esa transacción que SUM(Importe de gastos de la caja) <= 400.
--- Al crear la caja siguiente, cerrar la anterior, trasladar su saldo y mostrar
--- 400 - saldo trasladado como reposición de referencia. No registrar ingresos.
+
+CREATE UNIQUE INDEX ux_receipt_per_box ON public.movements(box_id, receipt) WHERE receipt IS NOT NULL;
+CREATE INDEX ix_movements_box ON public.movements(box_id, created_at);
+
+CREATE TABLE public.attachments (
+  id          uuid         NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
+  movement_id uuid         NOT NULL REFERENCES public.movements(id) ON DELETE CASCADE,
+  name        varchar(255) NOT NULL,
+  file        varchar(255) NOT NULL UNIQUE,
+  mime        varchar(100) NOT NULL,
+  created_at  timestamptz  NOT NULL DEFAULT NOW()
+);
